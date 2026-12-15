@@ -302,7 +302,7 @@ async def start_add_song(update, context):
 # ==========================================
 # دریافت آهنگ
 # ==========================================
-
+```python
 async def receive_audio(update, context):
 
     user = update.effective_user
@@ -325,6 +325,7 @@ async def receive_audio(update, context):
 
     context.user_data["pending_song"] = {
         "file_id": audio.file_id,
+        "file_unique_id": audio.file_unique_id,
         "title": title,
     }
 
@@ -333,28 +334,12 @@ async def receive_audio(update, context):
         duplicate = con.execute("""
             SELECT id
             FROM songs
-            WHERE user_id = ? AND file_id = ?
+            WHERE user_id = ?
+            AND file_unique_id = ?
             LIMIT 1
         """, (
             user.id,
             audio.file_unique_id,
-        )).fetchone()
-
-    # بررسی آهنگ تکراری با شناسه یکتا
-    # برای آهنگ‌های قبلی، file_unique_id را جداگانه ذخیره می‌کنیم.
-
-    context.user_data["pending_song"]["file_unique_id"] = audio.file_unique_id
-
-    with db() as con:
-
-        duplicate = con.execute("""
-            SELECT id
-            FROM songs
-            WHERE user_id = ? AND title = ?
-            LIMIT 1
-        """, (
-            user.id,
-            title,
         )).fetchone()
 
     if duplicate:
@@ -384,12 +369,12 @@ async def receive_audio(update, context):
         "حالا دسته‌بندی آهنگ را انتخاب کن:",
         reply_markup=category_keyboard(user.id),
     )
-
+```
 
 # ==========================================
 # ذخیره آهنگ
 # ==========================================
-
+```python
 async def save_song(update, context, category):
 
     user = update.effective_user
@@ -414,12 +399,13 @@ async def save_song(update, context, category):
             con.execute(
                 """
                 INSERT INTO songs
-                (user_id, file_id, title, category)
-                VALUES (?, ?, ?, ?)
+                (user_id, file_id, file_unique_id, title, category)
+                VALUES (?, ?, ?, ?, ?)
                 """,
                 (
                     user.id,
                     pending["file_id"],
+                    pending["file_unique_id"],
                     pending["title"],
                     category,
                 ),
@@ -447,7 +433,7 @@ async def save_song(update, context, category):
             "❌ هنگام ذخیره آهنگ مشکلی پیش آمد.",
             reply_markup=main_keyboard(user.id),
         )
-
+```
 
 # ==========================================
 # آرشیو شخصی
