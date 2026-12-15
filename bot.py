@@ -114,7 +114,15 @@ def init_db():
                 name TEXT NOT NULL
             )
         """)
+        columns = [
+            row[1]
+            for row in con.execute("PRAGMA table_info(songs)").fetchall()
+        ]
 
+        if "file_unique_id" not in columns:
+            con.execute(
+                "ALTER TABLE songs ADD COLUMN file_unique_id TEXT"
+            )
         con.commit()
 
 
@@ -374,7 +382,6 @@ async def receive_audio(update, context):
 # ==========================================
 # ذخیره آهنگ
 # ==========================================
-```python
 async def save_song(update, context, category):
 
     user = update.effective_user
