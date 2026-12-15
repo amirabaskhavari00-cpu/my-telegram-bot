@@ -310,7 +310,7 @@ async def start_add_song(update, context):
 # ==========================================
 # دریافت آهنگ
 # ==========================================
-```python
+
 async def receive_audio(update, context):
 
     user = update.effective_user
