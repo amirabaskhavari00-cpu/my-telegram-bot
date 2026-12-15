@@ -671,17 +671,21 @@ async def save_custom_category(update, context, name):
 # ---------------- ارتباط با مدیر ----------------
 
 async def contact_admin(update, context):
-    user = update.effective_user
+    context.user_data["state"] = "waiting_contact_method"
 
-    context.user_data["state"] = "waiting_admin_message"
+    keyboard = ReplyKeyboardMarkup(
+        [
+            ["📞 ارتباط مستقیم با مدیر"],
+            ["💬 ارسال پیام در ربات"],
+            ["⬅️ منوی اصلی"],
+        ],
+        resize_keyboard=True,
+    )
 
     await update.message.reply_text(
-        "👤 پیام خودت را برای مدیر بنویس.\n"
-        "پیامت به مدیر ارسال خواهد شد.",
-        reply_markup=ReplyKeyboardMarkup(
-            [["❌ لغو"]],
-            resize_keyboard=True,
-        ),
+        "👤 بخش ارتباط با مدیر\n\n"
+        "روش ارتباط موردنظرت را انتخاب کن:",
+        reply_markup=keyboard,
     )
 
 
@@ -971,7 +975,56 @@ async def text_messages(update, context):
         if message in context.user_data.get("song_button_map", {}):
             await send_saved_song(update, context)
         return
+if state == "waiting_contact_method":
 
+    if message == "📞 ارتباط مستقیم با مدیر":
+        context.user_data["state"] = "confirm_admin_id"
+
+        await update.message.reply_text(
+            "📞 آیا می‌خواهی آیدی تلگرام مدیر برایت ارسال شود؟",
+            reply_markup=ReplyKeyboardMarkup(
+                [
+                    ["✅ بله، آیدی مدیر را بفرست"],
+                    ["❌ خیر، منصرف شدم"],
+                ],
+                resize_keyboard=True,
+            ),
+        )
+        return
+
+    elif message == "💬 ارسال پیام در ربات":
+        context.user_data["state"] = "waiting_admin_message"
+
+        await update.message.reply_text(
+            "💬 پیام خودت را بنویس تا برای مدیر ارسال کنم.",
+            reply_markup=ReplyKeyboardMarkup(
+                [["❌ لغو"]],
+                resize_keyboard=True,
+            ),
+        )
+        return
+
+
+if state == "confirm_admin_id":
+
+    if message == "✅ بله، آیدی مدیر را بفرست":
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            "✅ آیدی تلگرام مدیر:\n\n"
+            "@Amirabbas0919",
+            reply_markup=main_keyboard(user_id),
+        )
+        return
+
+    elif message == "❌ خیر، منصرف شدم":
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            "عملیات لغو شد.",
+            reply_markup=main_keyboard(user_id),
+        )
+        return
     if state == "waiting_admin_message":
         await forward_to_admin(update, context)
         return
