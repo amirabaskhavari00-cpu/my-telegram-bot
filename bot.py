@@ -1534,6 +1534,12 @@ def main():
             pattern="^check_membership$",
         )
     )
+       app.add_handler(
+        CallbackQueryHandler(
+            delete_song_callback,
+            pattern="^(delete_song_|confirm_delete_|cancel_delete)",
+        )
+    )
 
     app.add_handler(
         MessageHandler(
