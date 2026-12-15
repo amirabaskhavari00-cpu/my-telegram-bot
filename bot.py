@@ -181,7 +181,9 @@ def main_keyboard(user_id):
         ["🔎 جست‌وجوی آهنگ", "🆕 آهنگ‌های جدید"],
 
         ["📚 دسته‌بندی آهنگ‌ها", "➕ ساخت دسته‌بندی"],
-
+        
+        ["🗑 حذف آهنگ از آرشیو"],
+        
         ["👤 ارتباط با مدیر"],
 
     ]
@@ -1064,7 +1066,129 @@ async def start(update, context):
 # ==========================================
 # مدیریت پیام‌های متنی
 # ==========================================
+# ==========================================
+# حذف آهنگ از آرشیو خصوصی
+# ==========================================
 
+async def start_delete_song(update, context):
+
+    user = update.effective_user
+
+    with db() as con:
+        songs = con.execute(
+            """
+            SELECT id, title
+            FROM songs
+            WHERE user_id = ?
+            ORDER BY id DESC
+            """,
+            (user.id,)
+        ).fetchall()
+
+    if not songs:
+        await update.message.reply_text(
+            "📂 آرشیوت خالی است.",
+            reply_markup=main_keyboard(user.id),
+        )
+        return
+
+    keyboard = []
+
+    for song_id, title in songs:
+        keyboard.append([
+            InlineKeyboardButton(
+                f"🗑 {title[:45]}",
+                callback_data=f"delete_song_{song_id}",
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            "❌ انصراف",
+            callback_data="cancel_delete",
+        )
+    ])
+
+    await update.message.reply_text(
+        "🗑 کدام آهنگ را می‌خواهی حذف کنی؟",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def delete_song_callback(update, context):
+
+    query = update.callback_query
+    await query.answer()
+
+    user_id = query.from_user.id
+    data = query.data
+
+    if data == "cancel_delete":
+        await query.edit_message_text("❌ حذف آهنگ لغو شد.")
+        return
+
+    if data.startswith("delete_song_"):
+
+        song_id = int(data.replace("delete_song_", ""))
+
+        with db() as con:
+            song = con.execute(
+                """
+                SELECT title FROM songs
+                WHERE id = ? AND user_id = ?
+                """,
+                (song_id, user_id),
+            ).fetchone()
+
+        if not song:
+            await query.edit_message_text(
+                "❌ این آهنگ در آرشیو تو پیدا نشد."
+            )
+            return
+
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ بله، حذف کن",
+                    callback_data=f"confirm_delete_{song_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "❌ خیر، منصرف شدم",
+                    callback_data="cancel_delete",
+                )
+            ],
+        ])
+
+        await query.edit_message_text(
+            f"⚠️ مطمئنی می‌خواهی این آهنگ را حذف کنی؟\n\n"
+            f"🎵 {song[0]}",
+            reply_markup=keyboard,
+        )
+
+    elif data.startswith("confirm_delete_"):
+
+        song_id = int(data.replace("confirm_delete_", ""))
+
+        with db() as con:
+            result = con.execute(
+                """
+                DELETE FROM songs
+                WHERE id = ? AND user_id = ?
+                """,
+                (song_id, user_id),
+            )
+            con.commit()
+
+        if result.rowcount:
+            await query.edit_message_text(
+                "✅ آهنگ با موفقیت از آرشیو تو حذف شد."
+            )
+        else:
+            await query.edit_message_text(
+                "❌ این آهنگ پیدا نشد یا قبلاً حذف شده است."
+            )
 async def text_messages(update, context):
 
     user = update.effective_user
@@ -1258,6 +1382,12 @@ async def text_messages(update, context):
     if message == "🎧 آرشیو من":
 
         await show_my_songs(update, context)
+
+        return
+        
+    if message == "🗑 حذف آهنگ از آرشیو":
+
+        await start_delete_song(update, context)
 
         return
 
