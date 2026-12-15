@@ -1,15 +1,18 @@
 import os
 import logging
 import sqlite3
-from telegram import (
-    Update, InlineKeyboardButton, InlineKeyboardMarkup
-)
+
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import (
-    Application, CommandHandler, CallbackQueryHandler,
-    MessageHandler, ContextTypes, filters
+    Application,
+    CommandHandler,
+    MessageHandler,
+    ContextTypes,
+    filters,
 )
 
 # ---------------- تنظیمات اصلی ----------------
+
 BOT_NAME = "A Music A"
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
@@ -31,13 +34,15 @@ CATEGORIES = {
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO
+    level=logging.INFO,
 )
+
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
 # ---------------- پایگاه داده ----------------
+
 def db():
     return sqlite3.connect(DB_PATH)
 
@@ -52,6 +57,7 @@ def init_db():
                 joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
         con.execute("""
             CREATE TABLE IF NOT EXISTS songs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,12 +68,14 @@ def init_db():
                 added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
         con.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT DEFAULT ''
             )
         """)
+
         con.execute("""
             CREATE TABLE IF NOT EXISTS custom_categories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,32 +89,47 @@ def init_db():
 def register_user(user):
     with db() as con:
         con.execute(
-            """INSERT INTO users(user_id, first_name, username)
-               VALUES (?, ?, ?)
-               ON CONFLICT(user_id) DO UPDATE SET
-               first_name=excluded.first_name, username=excluded.username""",
-            (user.id, user.first_name or "", user.username or "")
+            """
+            INSERT INTO users(user_id, first_name, username)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+            first_name=excluded.first_name,
+            username=excluded.username
+            """,
+            (
+                user.id,
+                user.first_name or "",
+                user.username or "",
+            ),
         )
 
 
 def get_custom_categories(user_id):
     with db() as con:
         rows = con.execute(
-            "SELECT name FROM custom_categories WHERE user_id=? ORDER BY name",
-            (user_id,)
+            """
+            SELECT name FROM custom_categories
+            WHERE user_id=?
+            ORDER BY name
+            """,
+            (user_id,),
         ).fetchall()
+
     return [row[0] for row in rows]
 
 
 def category_label(category):
-    return category_label(category)
+    return CATEGORIES.get(category, category)
 
 
 def add_custom_category(user_id, name):
     with db() as con:
         con.execute(
-            "INSERT OR IGNORE INTO custom_categories(user_id, name) VALUES (?, ?)",
-            (user_id, name)
+            """
+            INSERT OR IGNORE INTO custom_categories(user_id, name)
+            VALUES (?, ?)
+            """,
+            (user_id, name),
         )
 
 
@@ -115,442 +138,940 @@ def get_ad():
         row = con.execute(
             "SELECT value FROM settings WHERE key='ad_text'"
         ).fetchone()
+
     return row[0] if row else ""
 
 
 def set_ad(value):
     with db() as con:
         con.execute(
-            """INSERT INTO settings(key, value) VALUES('ad_text', ?)
-               ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
-            (value,)
+            """
+            INSERT INTO settings(key, value)
+            VALUES('ad_text', ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """,
+            (value,),
         )
 
 
 # ---------------- ابزارهای کمکی ----------------
+
 def is_admin(user_id):
     return user_id == ADMIN_ID
 
 
 def main_keyboard(user_id):
     rows = [
-        [InlineKeyboardButton("🎵 افزودن آهنگ", callback_data="add_song")],
-        [InlineKeyboardButton("🎧 آهنگ‌های من", callback_data="my_songs")],
-        [InlineKeyboardButton("🔎 جست‌وجوی آهنگ", callback_data="search")],
-        [InlineKeyboardButton("📚 دسته‌بندی آهنگ‌ها", callback_data="categories")],
-        [InlineKeyboardButton("👤 ارتباط با مدیر", url=f"https://t.me/{ADMIN_USERNAME}")],
+        ["🎵 افزودن آهنگ", "🎧 آرشیو من"],
+        ["🔎 جست‌وجوی آهنگ", "🆕 آهنگ‌های جدید"],
+        ["📚 دسته‌بندی آهنگ‌ها", "➕ ساخت دسته‌بندی"],
+        ["👤 ارتباط با مدیر"],
     ]
+
     if is_admin(user_id):
-        rows.append([InlineKeyboardButton("⚙️ پنل مدیریت", callback_data="admin_panel")])
-    return InlineKeyboardMarkup(rows)
+        rows.append(["⚙️ پنل مدیریت"])
+
+    return ReplyKeyboardMarkup(
+        rows,
+        resize_keyboard=True,
+        is_persistent=True,
+    )
 
 
-def category_keyboard(prefix, user_id):
-    items = list(CATEGORIES.items())
-    items.extend((name, name) for name in get_custom_categories(user_id))
+def category_keyboard(user_id):
+    categories = list(CATEGORIES.values())
+    categories.extend(get_custom_categories(user_id))
+
+    rows = []
+    for i in range(0, len(categories), 2):
+        rows.append(categories[i:i + 2])
+
+    rows.append(["❌ لغو"])
+
+    return ReplyKeyboardMarkup(
+        rows,
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
+def admin_keyboard():
     rows = [
-        [InlineKeyboardButton(label, callback_data=f"{prefix}:{key}")]
-        for key, label in items
+        ["📊 آمار ربات", "📣 تنظیم تبلیغ"],
+        ["🗑 حذف تبلیغ", "📨 پیام همگانی"],
+        ["⬅️ منوی اصلی"],
     ]
-    if prefix == "viewcat":
-        rows.append([InlineKeyboardButton("➕ ساخت دسته‌بندی جدید", callback_data="new_category")])
-    return InlineKeyboardMarkup(rows)
 
+    return ReplyKeyboardMarkup(
+        rows,
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
+# ---------------- بررسی عضویت کانال ----------------
 
 async def joined_channel(context, user_id):
     try:
         member = await context.bot.get_chat_member(
-            chat_id=CHANNEL_USERNAME, user_id=user_id
+            chat_id=CHANNEL_USERNAME,
+            user_id=user_id,
         )
-        return member.status in ("member", "administrator", "creator")
+
+        return member.status in (
+            "member",
+            "administrator",
+            "creator",
+        )
+
     except Exception:
         logger.exception("Could not check channel membership")
         return False
 
 
-async def show_join(update_or_query, context, user_id):
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📢 عضویت در کانال", url=CHANNEL_LINK)],
-        [InlineKeyboardButton("✅ عضو شدم؛ بررسی کن", callback_data="check_join")]
-    ])
-    text = (
-        "برای استفاده از ربات، ابتدا باید عضو کانال ما شوی.\n\n"
-        "بعد از عضویت، روی «عضو شدم؛ بررسی کن» بزن."
-    )
-    if hasattr(update_or_query, "message") and update_or_query.message:
-        await update_or_query.message.reply_text(text, reply_markup=keyboard)
-    else:
-        await update_or_query.edit_message_text(text, reply_markup=keyboard)
-
-
 async def gate(update, context):
     user = update.effective_user
+
     if not user:
         return False
+
     if await joined_channel(context, user.id):
         return True
-    if update.callback_query:
-        await show_join(update.callback_query, context, user.id)
-    else:
-        await show_join(update, context, user.id)
+
+    await update.effective_message.reply_text(
+        "برای استفاده از ربات ابتدا عضو کانال شو:\n\n"
+        f"{CHANNEL_LINK}\n\n"
+        "بعد از عضویت، دکمه «✅ عضو شدم؛ بررسی کن» را بزن.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["✅ عضو شدم؛ بررسی کن"]],
+            resize_keyboard=True,
+        ),
+    )
+
     return False
 
 
+# ---------------- تبلیغات ----------------
+
 async def send_ad(chat_id, context):
     ad = get_ad()
+
     if ad:
         try:
             await context.bot.send_message(
-                chat_id=chat_id, text="📣 پیام تبلیغاتی:\n\n" + ad
+                chat_id=chat_id,
+                text="📣 پیام تبلیغاتی:\n\n" + ad,
             )
         except Exception:
             logger.exception("Could not send advertisement")
+            # ---------------- تبدیل نام دسته‌بندی ----------------
+
+def category_value_from_label(label):
+    for key, value in CATEGORIES.items():
+        if label == value:
+            return key
+
+    return label
 
 
-# ---------------- فرمان‌ها ----------------
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- شروع افزودن آهنگ ----------------
+
+async def start_add_song(update, context):
+    context.user_data["state"] = "waiting_audio"
+    context.user_data.pop("pending_song", None)
+
+    await update.message.reply_text(
+        "🎵 آهنگ موردنظرت را به‌صورت Audio ارسال کن.\n\n"
+        "⚠️ فقط فایل صوتی قابل ذخیره است.\n"
+        "عکس و ویدیو وارد آرشیو نمی‌شوند.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+# ---------------- دریافت آهنگ ----------------
+
+async def receive_audio(update, context):
     user = update.effective_user
-    register_user(user)
-    if not await gate(update, context):
+
+    if not user:
         return
-    await update.message.reply_text(
-        f"سلام {user.first_name or 'دوست من'}! 🎵\n"
-        f"به ربات {BOT_NAME} خوش آمدی.\n\n"
-        "از منوی زیر استفاده کن:",
-        reply_markup=main_keyboard(user.id)
-    )
-    await send_ad(user.id, context)
 
-
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.clear()
-    await update.message.reply_text(
-        "عملیات لغو شد.", reply_markup=main_keyboard(update.effective_user.id)
-    )
-
-
-# ---------------- دریافت و مدیریت آهنگ ----------------
-async def save_received_audio(update, context):
-    if not await gate(update, context):
+    if context.user_data.get("state") != "waiting_audio":
+        await update.message.reply_text(
+            "برای افزودن آهنگ، ابتدا گزینه «🎵 افزودن آهنگ» را بزن."
+        )
         return
+
     audio = update.message.audio
+
     if not audio:
-        await update.message.reply_text("لطفاً فایل را به شکل Audio ارسال کن.")
         return
 
     title = audio.title or audio.file_name or "آهنگ بدون نام"
+
     context.user_data["pending_song"] = {
         "file_id": audio.file_id,
-        "title": title
+        "title": title,
     }
+
+    context.user_data["state"] = "choose_save_category"
+
     await update.message.reply_text(
-        f"🎵 آهنگ دریافت شد: {title}\n\nحالا دسته‌بندی آن را انتخاب کن:",
-        reply_markup=category_keyboard("savecat", update.effective_user.id)
+        "✅ آهنگ دریافت شد.\n\n"
+        "حالا دسته‌بندی آهنگ را انتخاب کن:",
+        reply_markup=category_keyboard(user.id),
     )
 
+
+# ---------------- ذخیره آهنگ ----------------
 
 async def save_song(update, context, category):
-    query = update.callback_query
-    await query.answer()
+    user = update.effective_user
     pending = context.user_data.get("pending_song")
+
     if not pending:
-        await query.edit_message_text("فایلی برای ذخیره پیدا نشد. دوباره آهنگ بفرست.")
-        return
-    with db() as con:
-        con.execute(
-            "INSERT INTO songs(user_id, file_id, title, category) VALUES (?, ?, ?, ?)",
-            (query.from_user.id, pending["file_id"], pending["title"], category)
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            "❌ آهنگی برای ذخیره پیدا نشد.\n"
+            "لطفاً دوباره گزینه افزودن آهنگ را بزن.",
+            reply_markup=main_keyboard(user.id),
         )
-    context.user_data.pop("pending_song", None)
-    await query.edit_message_text(
-        f"✅ آهنگ «{pending['title']}» در دسته «{category_label(category)}» ذخیره شد."
-    )
-    await send_ad(query.from_user.id, context)
-
-
-async def show_my_songs(query):
-    with db() as con:
-        rows = con.execute(
-            "SELECT id, title, category FROM songs WHERE user_id=? ORDER BY id DESC LIMIT 30",
-            (query.from_user.id,)
-        ).fetchall()
-    if not rows:
-        await query.edit_message_text("هنوز آهنگی ذخیره نکرده‌ای.")
         return
-    buttons = [
-        [InlineKeyboardButton(
-            f"🎵 {title[:35]} ({category_label(category)})",
-            callback_data=f"song:{song_id}"
-        )]
-        for song_id, title, category in rows
-    ]
-    await query.edit_message_text(
-        "آهنگ‌های ذخیره‌شده تو (۳۰ مورد اخیر):",
-        reply_markup=InlineKeyboardMarkup(buttons)
-    )
+
+    try:
+        with db() as con:
+            con.execute(
+                """
+                INSERT INTO songs(user_id, file_id, title, category)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    user.id,
+                    pending["file_id"],
+                    pending["title"],
+                    category,
+                ),
+            )
+
+        title = pending["title"]
+
+        context.user_data.pop("pending_song", None)
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            f"✅ آهنگ با موفقیت در آرشیو خصوصی تو ذخیره شد.\n\n"
+            f"🎵 نام آهنگ: {title}\n"
+            f"📁 دسته‌بندی: {category_label(category)}",
+            reply_markup=main_keyboard(user.id),
+        )
+
+    except Exception:
+        logger.exception("Could not save song")
+
+        await update.message.reply_text(
+            "❌ هنگام ذخیره آهنگ مشکلی پیش آمد. دوباره تلاش کن.",
+            reply_markup=main_keyboard(user.id),
+        )
 
 
-async def show_category_songs(query, category):
-    with db() as con:
-        rows = con.execute(
-            "SELECT id, title FROM songs WHERE user_id=? AND category=? ORDER BY id DESC LIMIT 30",
-            (query.from_user.id, category)
-        ).fetchall()
-    if not rows:
-        await query.edit_message_text("در این دسته هنوز آهنگی نداری.")
+# ---------------- ساخت فهرست آهنگ‌ها ----------------
+
+async def show_song_list(update, context, songs, heading):
+    user = update.effective_user
+
+    if not songs:
+        await update.message.reply_text(
+            "📭 هنوز آهنگی در این بخش وجود ندارد.",
+            reply_markup=main_keyboard(user.id),
+        )
         return
-    buttons = [
-        [InlineKeyboardButton(f"🎵 {title[:40]}", callback_data=f"song:{song_id}")]
-        for song_id, title in rows
-    ]
-    await query.edit_message_text(
-        f"آهنگ‌های دسته «{category_label(category)}»:",
-        reply_markup=InlineKeyboardMarkup(buttons)
-    )
 
+    button_map = {}
+    rows = []
 
-async def send_saved_song(query, context, song_id):
-    with db() as con:
-        row = con.execute(
-            "SELECT file_id, title FROM songs WHERE id=? AND user_id=?",
-            (song_id, query.from_user.id)
-        ).fetchone()
-    if not row:
-        await query.answer("این آهنگ پیدا نشد یا متعلق به حساب تو نیست.", show_alert=True)
-        return
-    await query.answer()
-    await context.bot.send_audio(
-        chat_id=query.from_user.id,
-        audio=row[0],
-        caption=f"🎵 {row[1]}"
-    )
+    for index, song in enumerate(songs, start=1):
+        song_id, title, category = song
 
+        button = f"🎵 {index}. {title[:28]}"
 
-async def search_prompt(query, context):
-    context.user_data["waiting_search"] = True
-    await query.edit_message_text("نام یا بخشی از نام آهنگ را در یک پیام بفرست.")
+        button_map[button] = song_id
+        rows.append([button])
 
+    rows.append(["⬅️ منوی اصلی"])
 
-async def search_songs(update, context):
-    if not context.user_data.get("waiting_search"):
-        return False
-    context.user_data.pop("waiting_search", None)
-    term = update.message.text.strip()
-    with db() as con:
-        rows = con.execute(
-            """SELECT id, title, category FROM songs
-               WHERE user_id=? AND title LIKE ? ORDER BY id DESC LIMIT 30""",
-            (update.effective_user.id, f"%{term}%")
-        ).fetchall()
-    if not rows:
-        await update.message.reply_text("آهنگی با این نام پیدا نشد.")
-        return True
-    buttons = [
-        [InlineKeyboardButton(
-            f"🎵 {title[:35]} ({category_label(category)})",
-            callback_data=f"song:{song_id}"
-        )]
-        for song_id, title, category in rows
-    ]
+    context.user_data["song_button_map"] = button_map
+    context.user_data["state"] = "choose_saved_song"
+
     await update.message.reply_text(
-        "نتیجه جست‌وجو:", reply_markup=InlineKeyboardMarkup(buttons)
+        heading,
+        reply_markup=ReplyKeyboardMarkup(
+            rows,
+            resize_keyboard=True,
+            is_persistent=True,
+        ),
     )
-    return True
+
+
+# ---------------- آرشیو خصوصی من ----------------
+
+async def show_my_songs(update, context):
+    user_id = update.effective_user.id
+
+    with db() as con:
+        songs = con.execute(
+            """
+            SELECT id, title, category
+            FROM songs
+            WHERE user_id=?
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+
+    await show_song_list(
+        update,
+        context,
+        songs,
+        "🎧 آرشیو خصوصی تو\n\n"
+        "فقط آهنگ‌هایی که خودت ذخیره کرده‌ای اینجا نمایش داده می‌شوند.",
+    )
+
+
+# ---------------- آهنگ‌های جدید ----------------
+
+async def show_new_songs(update, context):
+    user_id = update.effective_user.id
+
+    with db() as con:
+        songs = con.execute(
+            """
+            SELECT id, title, category
+            FROM songs
+            WHERE user_id=?
+            ORDER BY id DESC
+            LIMIT 20
+            """,
+            (user_id,),
+        ).fetchall()
+
+    await show_song_list(
+        update,
+        context,
+        songs,
+        "🆕 آخرین آهنگ‌های آرشیو تو:",
+    )
+
+
+# ---------------- نمایش دسته‌بندی‌ها ----------------
+
+async def show_categories(update, context):
+    user_id = update.effective_user.id
+
+    categories = list(CATEGORIES.values())
+    categories.extend(get_custom_categories(user_id))
+
+    rows = []
+
+    for i in range(0, len(categories), 2):
+        rows.append(categories[i:i + 2])
+
+    rows.append(["➕ ساخت دسته‌بندی"])
+    rows.append(["⬅️ منوی اصلی"])
+
+    context.user_data["state"] = "view_categories"
+
+    await update.message.reply_text(
+        "📚 دسته‌بندی موردنظرت را انتخاب کن:",
+        reply_markup=ReplyKeyboardMarkup(
+            rows,
+            resize_keyboard=True,
+            is_persistent=True,
+        ),
+    )
+
+
+# ---------------- آهنگ‌های یک دسته‌بندی ----------------
+
+async def show_category_songs(update, context, category_label_text):
+    user_id = update.effective_user.id
+    category = category_value_from_label(category_label_text)
+
+    with db() as con:
+        songs = con.execute(
+            """
+            SELECT id, title, category
+            FROM songs
+            WHERE user_id=? AND category=?
+            ORDER BY id DESC
+            """,
+            (user_id, category),
+        ).fetchall()
+
+    await show_song_list(
+        update,
+        context,
+        songs,
+        f"📁 آهنگ‌های دسته «{category_label_text}»:",
+    )
+
+
+# ---------------- جست‌وجوی آهنگ ----------------
+
+async def start_search(update, context):
+    context.user_data["state"] = "waiting_search"
+
+    await update.message.reply_text(
+        "🔎 نام آهنگ موردنظرت را بنویس تا در آرشیو خصوصی خودت جست‌وجو کنم.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+async def search_songs(update, context, search_text):
+    user_id = update.effective_user.id
+
+    with db() as con:
+        songs = con.execute(
+            """
+            SELECT id, title, category
+            FROM songs
+            WHERE user_id=? AND title LIKE ?
+            ORDER BY id DESC
+            LIMIT 30
+            """,
+            (user_id, f"%{search_text}%"),
+        ).fetchall()
+
+    await show_song_list(
+        update,
+        context,
+        songs,
+        f"🔎 نتایج جست‌وجو برای «{search_text}»:",
+    )
+
+
+# ---------------- ارسال آهنگ انتخاب‌شده ----------------
+
+async def send_saved_song(update, context):
+    user = update.effective_user
+    button_text = update.message.text
+
+    button_map = context.user_data.get("song_button_map", {})
+    song_id = button_map.get(button_text)
+
+    if not song_id:
+        await update.message.reply_text(
+            "❌ این آهنگ پیدا نشد. دوباره از آرشیو انتخاب کن.",
+            reply_markup=main_keyboard(user.id),
+        )
+        context.user_data.pop("state", None)
+        return
+
+    try:
+        with db() as con:
+            song = con.execute(
+                """
+                SELECT file_id, title, category
+                FROM songs
+                WHERE id=? AND user_id=?
+                """,
+                (song_id, user.id),
+            ).fetchone()
+
+        if not song:
+            await update.message.reply_text(
+                "❌ این آهنگ در آرشیو خصوصی تو پیدا نشد.",
+                reply_markup=main_keyboard(user.id),
+            )
+            return
+
+        file_id, title, category = song
+
+        await update.message.reply_audio(
+            audio=file_id,
+            caption=(
+                f"🎵 {title}\n"
+                f"📁 {category_label(category)}"
+            ),
+            reply_markup=main_keyboard(user.id),
+        )
+
+        context.user_data.pop("state", None)
+
+    except Exception:
+        logger.exception("Could not send saved song")
+
+        await update.message.reply_text(
+            "❌ ارسال آهنگ با مشکل مواجه شد.",
+            reply_markup=main_keyboard(user.id),
+        )
+
+
+# ---------------- رسانه‌های غیرمجاز برای آرشیو ----------------
+
+async def unsupported_media(update, context):
+    state = context.user_data.get("state")
+
+    if state == "waiting_audio":
+        await update.message.reply_text(
+            "⚠️ برای افزودن به آرشیو، فقط فایل Audio ارسال کن.\n"
+            "عکس و ویدیو ذخیره نمی‌شوند."
+        )
+        return
+
+    await update.message.reply_text(
+        "⚠️ این ربات برای آرشیو موسیقی طراحی شده است.\n"
+        "عکس و ویدیو در آرشیو آهنگ‌ها ذخیره نمی‌شوند."
+    )
+    # ---------------- ساخت دسته‌بندی شخصی ----------------
+
+async def start_custom_category(update, context):
+    context.user_data["state"] = "waiting_category_name"
+
+    await update.message.reply_text(
+        "➕ نام دسته‌بندی جدید را بنویس:",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+async def save_custom_category(update, context, name):
+    user_id = update.effective_user.id
+    name = name.strip()
+
+    if not name or len(name) > 40:
+        await update.message.reply_text(
+            "❌ نام دسته‌بندی باید بین ۱ تا ۴۰ کاراکتر باشد."
+        )
+        return
+
+    if name in CATEGORIES.values():
+        await update.message.reply_text(
+            "این دسته‌بندی از قبل وجود دارد."
+        )
+        return
+
+    add_custom_category(user_id, name)
+    context.user_data.pop("state", None)
+
+    await update.message.reply_text(
+        f"✅ دسته‌بندی «{name}» ساخته شد.",
+        reply_markup=main_keyboard(user_id),
+    )
+
+
+# ---------------- ارتباط با مدیر ----------------
+
+async def contact_admin(update, context):
+    user = update.effective_user
+
+    context.user_data["state"] = "waiting_admin_message"
+
+    await update.message.reply_text(
+        "👤 پیام خودت را برای مدیر بنویس.\n"
+        "پیامت به مدیر ارسال خواهد شد.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+async def forward_to_admin(update, context):
+    user = update.effective_user
+    message = update.message.text
+
+    try:
+        await context.bot.send_message(
+            chat_id=ADMIN_ID,
+            text=(
+                "📩 پیام جدید برای مدیر\n\n"
+                f"👤 نام: {user.first_name}\n"
+                f"🆔 شناسه: {user.id}\n"
+                f"🔗 نام کاربری: @{user.username or 'ندارد'}\n\n"
+                f"💬 پیام:\n{message}"
+            ),
+        )
+
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            "✅ پیام تو برای مدیر ارسال شد.",
+            reply_markup=main_keyboard(user.id),
+        )
+
+    except Exception:
+        logger.exception("Could not forward admin message")
+
+        await update.message.reply_text(
+            "❌ ارسال پیام انجام نشد. کمی بعد دوباره تلاش کن."
+        )
 
 
 # ---------------- پنل مدیریت ----------------
-def admin_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📊 آمار ربات", callback_data="admin_stats")],
-        [InlineKeyboardButton("📣 تنظیم تبلیغ", callback_data="admin_set_ad")],
-        [InlineKeyboardButton("🗑 حذف تبلیغ", callback_data="admin_del_ad")],
-        [InlineKeyboardButton("📨 پیام همگانی", callback_data="admin_broadcast")],
-        [InlineKeyboardButton("⬅️ منوی اصلی", callback_data="home")],
-    ])
 
+async def show_admin_panel(update, context):
+    user_id = update.effective_user.id
 
-async def admin_panel(query):
-    await query.edit_message_text(
-        "⚙️ پنل مدیریت A Music A",
-        reply_markup=admin_keyboard()
+    if not is_admin(user_id):
+        await update.message.reply_text("⛔ دسترسی غیرمجاز.")
+        return
+
+    context.user_data.pop("state", None)
+
+    await update.message.reply_text(
+        "⚙️ پنل مدیریت A Music A\n\n"
+        "یکی از گزینه‌های زیر را انتخاب کن:",
+        reply_markup=admin_keyboard(),
     )
 
 
-async def admin_stats(query):
+async def admin_stats(update, context):
+    if not is_admin(update.effective_user.id):
+        return
+
     with db() as con:
-        users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        songs = con.execute("SELECT COUNT(*) FROM songs").fetchone()[0]
-    await query.edit_message_text(
-        f"📊 آمار ربات\n\n👥 کاربران ثبت‌شده: {users}\n🎵 آهنگ‌های ذخیره‌شده: {songs}",
-        reply_markup=admin_keyboard()
+        users = con.execute(
+            "SELECT COUNT(*) FROM users"
+        ).fetchone()[0]
+
+        songs = con.execute(
+            "SELECT COUNT(*) FROM songs"
+        ).fetchone()[0]
+
+    await update.message.reply_text(
+        "📊 آمار ربات\n\n"
+        f"👥 تعداد کاربران: {users}\n"
+        f"🎵 تعداد آهنگ‌های ذخیره‌شده: {songs}",
+        reply_markup=admin_keyboard(),
     )
 
 
-async def admin_text(update, context):
-    state = context.user_data.get("admin_state")
-    if not state or not is_admin(update.effective_user.id):
+async def start_set_ad(update, context):
+    if not is_admin(update.effective_user.id):
+        return
+
+    context.user_data["state"] = "set_ad"
+
+    await update.message.reply_text(
+        "📣 متن تبلیغ جدید را ارسال کن.\n"
+        "برای لغو، دکمه لغو را بزن.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+async def delete_ad(update, context):
+    if not is_admin(update.effective_user.id):
+        return
+
+    set_ad("")
+
+    await update.message.reply_text(
+        "✅ تبلیغ حذف شد.",
+        reply_markup=admin_keyboard(),
+    )
+
+
+async def start_broadcast(update, context):
+    if not is_admin(update.effective_user.id):
+        return
+
+    context.user_data["state"] = "broadcast"
+
+    await update.message.reply_text(
+        "📨 متن پیام همگانی را ارسال کن.\n"
+        "این پیام برای تمام کاربران ثبت‌شده فرستاده می‌شود.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["❌ لغو"]],
+            resize_keyboard=True,
+        ),
+    )
+
+
+async def process_admin_text(update, context):
+    user = update.effective_user
+    state = context.user_data.get("state")
+    message = update.message.text
+
+    if not is_admin(user.id):
+        context.user_data.pop("state", None)
         return False
 
-    text = update.message.text.strip()
     if state == "set_ad":
-        set_ad(text)
-        context.user_data.pop("admin_state", None)
+        set_ad(message)
+        context.user_data.pop("state", None)
+
         await update.message.reply_text(
-            "✅ متن تبلیغ ذخیره شد. از این پس برای کاربران ارسال می‌شود.",
-            reply_markup=admin_keyboard()
+            "✅ تبلیغ جدید ذخیره شد.",
+            reply_markup=admin_keyboard(),
         )
         return True
 
     if state == "broadcast":
-        context.user_data.pop("admin_state", None)
+        context.user_data.pop("state", None)
+
         with db() as con:
-            user_ids = [r[0] for r in con.execute("SELECT user_id FROM users").fetchall()]
+            users = con.execute(
+                "SELECT user_id FROM users"
+            ).fetchall()
+
         sent = 0
         failed = 0
-        status = await update.message.reply_text("در حال ارسال پیام همگانی...")
-        for uid in user_ids:
+
+        for row in users:
             try:
-                await context.bot.send_message(chat_id=uid, text=text)
+                await context.bot.send_message(
+                    chat_id=row[0],
+                    text=message,
+                )
                 sent += 1
             except Exception:
                 failed += 1
-        await status.edit_text(
-            f"ارسال همگانی تمام شد.\n✅ ارسال‌شده: {sent}\n❌ ناموفق: {failed}",
-            reply_markup=admin_keyboard()
+
+        await update.message.reply_text(
+            "📨 ارسال همگانی تمام شد.\n\n"
+            f"✅ ارسال موفق: {sent}\n"
+            f"❌ ارسال ناموفق: {failed}",
+            reply_markup=admin_keyboard(),
         )
         return True
 
     return False
 
 
-# ---------------- دکمه‌ها ----------------
-async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    data = query.data
+# ---------------- لغو عملیات ----------------
 
-    if data == "check_join":
-        await query.answer()
-        if await joined_channel(context, query.from_user.id):
-            await query.edit_message_text(
-                "✅ عضویت تأیید شد! حالا می‌توانی از ربات استفاده کنی.",
-                reply_markup=main_keyboard(query.from_user.id)
-            )
-        else:
-            await query.answer(
-                "هنوز عضویتت تأیید نشده. ابتدا عضو کانال شو.", show_alert=True
-            )
-        return
+async def cancel_operation(update, context):
+    user_id = update.effective_user.id
 
-    if not await gate(update, context):
-        return
+    context.user_data.pop("state", None)
+    context.user_data.pop("pending_song", None)
+    context.user_data.pop("song_button_map", None)
 
-    if data == "new_category":
-        await query.answer()
-        context.user_data["waiting_category_name"] = True
-        await query.edit_message_text(
-            "نام دسته‌بندی جدیدت را در پیام بعدی بفرست.\n"
-            "مثلاً: آهنگ‌های اسید یا آهنگ‌های موردعلاقه"
-        )
-    elif data == "home":
-        await query.answer()
-        await query.edit_message_text(
-            "منوی اصلی A Music A:",
-            reply_markup=main_keyboard(query.from_user.id)
-        )
-    elif data == "add_song":
-        await query.answer()
-        await query.edit_message_text(
-            "🎵 حالا فایل موسیقی را به شکل Audio برای ربات بفرست.\n"
-            "برای لغو، دستور /cancel را ارسال کن."
-        )
-    elif data == "my_songs":
-        await query.answer()
-        await show_my_songs(query)
-    elif data == "categories":
-        await query.answer()
-        await query.edit_message_text(
-            "یک دسته را انتخاب کن:",
-            reply_markup=category_keyboard("viewcat", query.from_user.id)
-        )
-    elif data.startswith("savecat:"):
-        await save_song(update, context, data.split(":", 1)[1])
-    elif data.startswith("viewcat:"):
-        await query.answer()
-        await show_category_songs(query, data.split(":", 1)[1])
-    elif data.startswith("song:"):
-        await send_saved_song(query, context, int(data.split(":", 1)[1]))
-    elif data == "search":
-        await query.answer()
-        await search_prompt(query, context)
-    elif data == "admin_panel" and is_admin(query.from_user.id):
-        await query.answer()
-        await admin_panel(query)
-    elif data == "admin_stats" and is_admin(query.from_user.id):
-        await query.answer()
-        await admin_stats(query)
-    elif data == "admin_set_ad" and is_admin(query.from_user.id):
-        await query.answer()
-        context.user_data["admin_state"] = "set_ad"
-        await query.edit_message_text("متن تبلیغ را در پیام بعدی بفرست.")
-    elif data == "admin_del_ad" and is_admin(query.from_user.id):
-        await query.answer()
-        set_ad("")
-        await query.edit_message_text("تبلیغ حذف شد.", reply_markup=admin_keyboard())
-    elif data == "admin_broadcast" and is_admin(query.from_user.id):
-        await query.answer()
-        context.user_data["admin_state"] = "broadcast"
-        await query.edit_message_text("متن پیام همگانی را بفرست.")
-
-
-# ---------------- پیام‌های متنی ----------------
-async def text_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await gate(update, context):
-        return
-
-    if context.user_data.pop("waiting_category_name", False):
-        name = update.message.text.strip()
-        if len(name) < 2 or len(name) > 30:
-            await update.message.reply_text("نام دسته‌بندی باید بین ۲ تا ۳۰ نویسه باشد. دوباره تلاش کن.")
-            context.user_data["waiting_category_name"] = True
-            return
-        if name in CATEGORIES:
-            await update.message.reply_text("این نام از قبل جزو دسته‌بندی‌های پیش‌فرض است.")
-            return
-        add_custom_category(update.effective_user.id, name)
-        await update.message.reply_text(
-            f"✅ دسته‌بندی «{name}» ساخته شد. از این به بعد هنگام ذخیره آهنگ می‌توانی آن را انتخاب کنی.",
-            reply_markup=main_keyboard(update.effective_user.id)
-        )
-        return
-
-    if await admin_text(update, context):
-        return
-    if await search_songs(update, context):
-        return
     await update.message.reply_text(
-        "از دکمه‌های منوی اصلی استفاده کن.",
-        reply_markup=main_keyboard(update.effective_user.id)
+        "عملیات لغو شد.",
+        reply_markup=main_keyboard(user_id),
     )
 
 
-# ---------------- اجرای ربات ----------------
+# ---------------- شروع ربات ----------------
+
+async def start(update, context):
+    user = update.effective_user
+
+    register_user(user)
+
+    if not await gate(update, context):
+        return
+
+    context.user_data.pop("state", None)
+
+    await update.message.reply_text(
+        "🎵 به A Music A خوش آمدی!\n\n"
+        "اینجا می‌توانی آهنگ‌هایت را ذخیره کنی، "
+        "در آرشیو خصوصی خودت جست‌وجو کنی و "
+        "آهنگ‌ها را دسته‌بندی کنی.\n\n"
+        "از منوی پایین استفاده کن.",
+        reply_markup=main_keyboard(user.id),
+    )
+
+    await send_ad(user.id, context)
+
+
+# ---------------- مدیریت پیام‌های متنی ----------------
+
+async def text_messages(update, context):
+    user = update.effective_user
+    message = update.message.text
+    user_id = user.id
+
+    register_user(user)
+
+    if message == "❌ لغو":
+        await cancel_operation(update, context)
+        return
+
+    if message == "⬅️ منوی اصلی":
+        context.user_data.pop("state", None)
+
+        await update.message.reply_text(
+            "منوی اصلی:",
+            reply_markup=main_keyboard(user_id),
+        )
+        return
+
+    if message == "✅ عضو شدم؛ بررسی کن":
+        if await joined_channel(context, user_id):
+            await update.message.reply_text(
+                "✅ عضویت تأیید شد. خوش آمدی!",
+                reply_markup=main_keyboard(user_id),
+            )
+        else:
+            await gate(update, context)
+        return
+
+    if not await gate(update, context):
+        return
+
+    state = context.user_data.get("state")
+
+    # عملیات‌های در حال انجام
+
+    if state == "choose_save_category":
+        categories = list(CATEGORIES.values())
+        categories.extend(get_custom_categories(user_id))
+
+        if message in categories:
+            await save_song(
+                update,
+                context,
+                category_value_from_label(message),
+            )
+        else:
+            await update.message.reply_text(
+                "لطفاً یکی از دسته‌بندی‌های نمایش‌داده‌شده را انتخاب کن.",
+                reply_markup=category_keyboard(user_id),
+            )
+        return
+
+    if state == "waiting_search":
+        await search_songs(update, context, message)
+        return
+
+    if state == "waiting_category_name":
+        await save_custom_category(update, context, message)
+        return
+
+    if state == "view_categories":
+        categories = list(CATEGORIES.values())
+        categories.extend(get_custom_categories(user_id))
+
+        if message in categories:
+            await show_category_songs(update, context, message)
+        elif message == "➕ ساخت دسته‌بندی":
+            await start_custom_category(update, context)
+        else:
+            await update.message.reply_text(
+                "لطفاً یک دسته‌بندی انتخاب کن.",
+            )
+        return
+
+    if state == "choose_saved_song":
+        if message in context.user_data.get("song_button_map", {}):
+            await send_saved_song(update, context)
+        return
+
+    if state == "waiting_admin_message":
+        await forward_to_admin(update, context)
+        return
+
+    if state in ("set_ad", "broadcast"):
+        await process_admin_text(update, context)
+        return
+
+    if state == "waiting_audio":
+        await update.message.reply_text(
+            "🎵 منتظر فایل Audio هستم. لطفاً آهنگ را به‌صورت صوتی ارسال کن."
+        )
+        return
+
+    # منوی اصلی
+
+    if message == "🎵 افزودن آهنگ":
+        await start_add_song(update, context)
+
+    elif message == "🎧 آرشیو من":
+        await show_my_songs(update, context)
+
+    elif message == "🆕 آهنگ‌های جدید":
+        await show_new_songs(update, context)
+
+    elif message == "🔎 جست‌وجوی آهنگ":
+        await start_search(update, context)
+
+    elif message == "📚 دسته‌بندی آهنگ‌ها":
+        await show_categories(update, context)
+
+    elif message == "➕ ساخت دسته‌بندی":
+        await start_custom_category(update, context)
+
+    elif message == "👤 ارتباط با مدیر":
+        await contact_admin(update, context)
+
+    elif message == "⚙️ پنل مدیریت":
+        await show_admin_panel(update, context)
+
+    elif message == "📊 آمار ربات":
+        await admin_stats(update, context)
+
+    elif message == "📣 تنظیم تبلیغ":
+        await start_set_ad(update, context)
+
+    elif message == "🗑 حذف تبلیغ":
+        await delete_ad(update, context)
+
+    elif message == "📨 پیام همگانی":
+        await start_broadcast(update, context)
+
+    else:
+        await update.message.reply_text(
+            "لطفاً از دکمه‌های منوی پایین استفاده کن.",
+            reply_markup=main_keyboard(user_id),
+        )
+
+
+# ---------------- اجرای برنامه ----------------
+
 def main():
     if not TOKEN:
         raise RuntimeError(
-            "توکن پیدا نشد. متغیر BOT_TOKEN را در تنظیمات محیطی قرار بده."
+            "BOT_TOKEN در متغیرهای محیطی تنظیم نشده است."
         )
 
     init_db()
+
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("cancel", cancel))
-    app.add_handler(CallbackQueryHandler(buttons))
-    app.add_handler(MessageHandler(filters.AUDIO, save_received_audio))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_messages))
+    app.add_handler(CommandHandler("cancel", cancel_operation))
 
-    logger.info("%s is starting...", BOT_NAME)
-    app.run_polling()
+    app.add_handler(
+        MessageHandler(
+            filters.AUDIO,
+            receive_audio,
+        )
+    )
+
+    app.add_handler(
+        MessageHandler(
+            filters.PHOTO | filters.VIDEO | filters.Document.ALL,
+            unsupported_media,
+        )
+    )
+
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            text_messages,
+        )
+    )
+
+    logger.info("A Music A is running...")
+
+    app.run_polling(
+        drop_pending_updates=True,
+    )
 
 
 if __name__ == "__main__":
