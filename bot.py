@@ -378,7 +378,6 @@ async def receive_audio(update, context):
         "حالا دسته‌بندی آهنگ را انتخاب کن:",
         reply_markup=category_keyboard(user.id),
     )
-```
 
 # ==========================================
 # ذخیره آهنگ
