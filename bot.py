@@ -317,7 +317,8 @@ async def receive_audio(update, context):
 
     if not user:
         return
-
+    if not await gate(update, context):
+        return
     if context.user_data.get("state") != "waiting_audio":
         await update.message.reply_text(
             "برای افزودن آهنگ، ابتدا گزینه «🎵 افزودن آهنگ» را بزن."
