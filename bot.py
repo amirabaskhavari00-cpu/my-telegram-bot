@@ -6,6 +6,7 @@
 import os
 import logging
 import sqlite3
+import asyncio
 
 from telegram import (
     Update,
@@ -14,6 +15,8 @@ from telegram import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
 )
+
+from telegram.error import RetryAfter
 
 from telegram.ext import (
     Application,
@@ -621,7 +624,7 @@ async def show_category_songs(update, context, category):
     with db() as con:
 
         songs = con.execute("""
-            SELECT id, title
+            SELECT file_id, title
             FROM songs
             WHERE user_id = ? AND category = ?
             ORDER BY id DESC
@@ -638,25 +641,56 @@ async def show_category_songs(update, context, category):
 
         return
 
-    keyboard = []
+    await update.message.reply_text(
+        f"🎵 تعداد {len(songs)} آهنگ در دسته‌بندی «{category}» پیدا شد.\n"
+        "در حال ارسال همه آهنگ‌ها به ترتیب..."
+    )
 
-    for song_id, title in songs:
+    for index, (file_id, title) in enumerate(songs, start=1):
 
-        keyboard.append([
-            f"🎵 {title} | {song_id}"
-        ])
+        try:
 
-    context.user_data["song_map"] = {
-        f"🎵 {title} | {song_id}": song_id
-        for song_id, title in songs
-    }
+            await update.message.reply_audio(
+                audio=file_id,
+                title=title,
+            )
+
+        except RetryAfter as error:
+
+            await asyncio.sleep(error.retry_after + 1)
+
+            try:
+
+                await update.message.reply_audio(
+                    audio=file_id,
+                    title=title,
+                )
+
+            except Exception:
+
+                logger.exception(
+                    "Could not send song %s from category %s",
+                    index,
+                    category,
+                )
+
+                continue
+
+        except Exception:
+
+            logger.exception(
+                "Could not send song %s from category %s",
+                index,
+                category,
+            )
+
+            continue
+
+        # رعایت محدودیت ارسال تلگرام در یک گفت‌وگو
+        await asyncio.sleep(1.1)
 
     await update.message.reply_text(
-        f"📚 آهنگ‌های دسته‌بندی {category}:",
-        reply_markup=ReplyKeyboardMarkup(
-            keyboard + [["⬅️ منوی اصلی"]],
-            resize_keyboard=True,
-        ),
+        f"✅ ارسال آهنگ‌های دسته‌بندی «{category}» تمام شد."
     )
 
 
